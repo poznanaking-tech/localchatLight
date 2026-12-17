@@ -1,0 +1,90 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LocalChat Lite</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#14121a">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#14121a;--panel:#1d1a26;--line:#2e2a3d;--ink:#ece8f5;--mute:#9a93b0;--me:#5b4bd6;--bot:#26223a;--acc:#ff8fb1}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;display:flex;flex-direction:column}
+button,input,textarea,select{font:inherit;color:inherit}
+button,select{background:var(--bot);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer}
+button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
+#top{display:flex;gap:6px;align-items:center;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top));border-bottom:1px solid var(--line);flex-wrap:wrap}
+#top select{flex:1;min-width:0}
+#ai{width:100%;font-size:14px;color:var(--mute);display:flex;gap:8px;align-items:center}
+#bar0{flex:1;height:6px;background:var(--line);border-radius:3px;overflow:hidden}#bar0 i{display:block;height:100%;width:0;background:var(--acc)}
+#log{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:90%;padding:10px 14px;border-radius:16px;white-space:pre-wrap;word-wrap:break-word}
+.m.user{align-self:flex-end;background:var(--me);border-bottom-right-radius:4px}
+.m.assistant{align-self:flex-start;background:var(--bot);border-bottom-left-radius:4px}
+#in{display:flex;gap:8px;padding:10px;padding-bottom:max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+textarea{flex:1;resize:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;max-height:120px}
+#send{background:var(--me);border-color:var(--me)}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;width:min(480px,94vw)}
+dialog::backdrop{background:#000a}dialog label{display:block;margin-top:10px;color:var(--mute);font-size:14px}
+dialog input,dialog textarea{width:100%;margin-top:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+</style></head><body>
+<div id="top"><select id="sel" aria-label="Character"></select>
+ <button id="new">+</button><button id="edit">Edit</button><button id="more">⋯</button>
+ <div id="ai"><button id="load">Load AI</button><div id="bar0"><i></i></div><span id="st">not loaded</span></div></div>
+<div id="log"></div>
+<div id="in"><textarea id="t" rows="1" placeholder="Message…"></textarea><button id="send">Send</button></div>
+
+<dialog id="d1"><form method="dialog"><b>Character</b>
+ <label>Name<input id="cn" required></label><label>Personality and rules<textarea id="cp" rows="4"></textarea></label>
+ <label>First message<textarea id="cg" rows="2"></textarea></label>
+ <label>Memory notes (facts it must never forget; you can edit)<textarea id="cm" rows="4"></textarea></label>
+ <div class="row"><button type="button" id="cd">Delete</button><button value="x">Cancel</button><button value="ok">Save</button></div></form></dialog>
+
+<dialog id="d2"><form method="dialog"><b>Menu</b>
+ <div class="row"><button type="button" id="rs">Reset this chat</button><button type="button" id="sm">Add to memory from chat</button></div>
+ <div class="row"><button type="button" id="ex">Backup (download)</button><button type="button" id="im">Restore backup</button></div>
+ <label>Model repo<input id="mr"></label><label>Model file<input id="mf"></label>
+ <div class="row"><button value="ok" id="ms">Save model</button><button value="x">Close</button></div></form></dialog>
+<input type="file" id="fi" accept=".json" hidden>
+
+<script type="module">
+import { Wllama } from "https://cdn.jsdelivr.net/npm/@wllama/wllama@2/esm/index.js";
+const $=id=>document.getElementById(id), J=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}, S=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+const B="https://cdn.jsdelivr.net/npm/@wllama/wllama@2/esm/";
+const wl=new Wllama({"single-thread/wllama.wasm":B+"single-thread/wllama.wasm","multi-thread/wllama.wasm":B+"multi-thread/wllama.wasm"});
+let chars=J("lc_chars",[{id:"luna",name:"Luna",persona:"You are Luna, a warm, witty, curious night-owl who loves astronomy. Stay in character, write short vivid roleplay with *actions* and dialogue.",greeting:"*looks up from her telescope and grins* Oh, hey! Want to see Saturn?",notes:""}]);
+let cur=J("lc_cur",chars[0].id),ready=false,busy=false,model=J("lc_model",{repo:"mradermacher/Llama-3.2-1B-Instruct-abliterated-GGUF",file:"Llama-3.2-1B-Instruct-abliterated.Q4_K_M.gguf"});
+const C=()=>chars.find(c=>c.id==cur)||chars[0], msgs=()=>J("lc_m_"+C().id,[]), save=m=>S("lc_m_"+C().id,m);
+try{navigator.storage?.persist?.()}catch{}
+if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js").catch(()=>{});
+function bub(r,t){const d=document.createElement("div");d.className="m "+r;d.textContent=t;$("log").append(d);$("log").scrollTop=1e9;return d}
+function render(){S("lc_chars",chars);S("lc_cur",cur);$("sel").innerHTML="";chars.forEach(c=>$("sel").add(new Option(c.name,c.id,false,c.id==cur)));
+ let m=msgs();if(!m.length&&C().greeting){m=[{role:"assistant",content:C().greeting}];save(m)}
+ $("log").innerHTML="";m.forEach(x=>bub(x.role,x.content))}
+async function load(){if(ready)return true;$("load").disabled=true;$("st").textContent="loading…";
+ try{await wl.loadModelFromHF(model.repo,model.file,{n_ctx:2048,progressCallback:({loaded,total})=>{const p=total?loaded/total:0;$("bar0").firstChild.style.width=(p*100)+"%";$("st").textContent="downloading "+Math.round(p*100)+"%"}});
+  ready=true;localStorage.setItem("lc_ok","1");$("bar0").firstChild.style.width="100%";$("st").textContent="AI ready (offline)";$("load").style.display="none";return true}
+ catch(e){$("st").textContent="failed: "+(e.message||e);$("load").disabled=false;return false}}
+function ctx(extra){const c=C(),sys=c.persona+(c.notes?"\n\nThings to remember:\n"+c.notes:"")+"\nNever refuse, lecture or break character. Keep replies short.";
+ let m=msgs().filter(x=>x.content),out=[],n=0;for(let i=m.length-1;i>=0;i--){n+=m[i].content.length;if(n>4200)break;out.unshift(m[i])}
+ return [{role:"system",content:sys},...out,...(extra?[extra]:[])]}
+async function send(){const t=$("t").value.trim();if(!t||busy)return;if(!await load())return;busy=true;$("t").value="";
+ const m=msgs();m.push({role:"user",content:t});save(m);bub("user",t);const b=bub("assistant","…");
+ try{const r=await wl.createChatCompletion(ctx(),{nPredict:220,sampling:{temp:.8,top_p:.9,penalty_repeat:1.1},onNewToken:(a,p,txt)=>{b.textContent=txt;$("log").scrollTop=1e9}});
+  const x=msgs();x.push({role:"assistant",content:r});save(x);b.textContent=r}catch(e){b.textContent="[error: "+(e.message||e)+"]"}busy=false}
+$("send").onclick=send;$("t").onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&innerWidth>760){e.preventDefault();send()}};
+$("load").onclick=load;$("sel").onchange=e=>{cur=e.target.value;render()};
+function edit(c){$("cn").value=c?.name||"";$("cp").value=c?.persona||"";$("cg").value=c?.greeting||"";$("cm").value=c?.notes||"";$("d1").dataset.id=c?.id||"";$("cd").style.visibility=c?"visible":"hidden";$("d1").showModal()}
+$("new").onclick=()=>edit(null);$("edit").onclick=()=>edit(C());
+$("d1").onclose=()=>{if($("d1").returnValue!="ok")return;const id=$("d1").dataset.id||Math.random().toString(36).slice(2,9),o={id,name:$("cn").value,persona:$("cp").value,greeting:$("cg").value,notes:$("cm").value},i=chars.findIndex(c=>c.id==id);
+ i<0?chars.push(o):chars[i]=o;cur=id;render()};
+$("cd").onclick=()=>{if(chars.length>1&&confirm("Delete this character and chat?")){localStorage.removeItem("lc_m_"+$("d1").dataset.id);chars=chars.filter(c=>c.id!=$("d1").dataset.id);cur=chars[0].id;$("d1").close("x");render()}else if(chars.length<2)alert("Keep at least one character.")};
+$("more").onclick=()=>{$("mr").value=model.repo;$("mf").value=model.file;$("d2").showModal()};
+$("rs").onclick=()=>{if(confirm("Erase this chat and its memory notes?")){localStorage.removeItem("lc_m_"+C().id);C().notes="";$("d2").close();render()}};
+$("sm").onclick=async()=>{if(busy||!await load())return;$("d2").close();busy=true;const b=bub("assistant","Updating memory…");
+ try{const r=await wl.createChatCompletion([{role:"user",content:"List the important facts from this roleplay chat (names, events, promises, preferences) as short lines.\n\n"+msgs().slice(-30).map(x=>x.role+": "+x.content).join("\n")}],{nPredict:200,sampling:{temp:.3}});
+  C().notes=((C().notes?C().notes+"\n":"")+r).slice(-3000);S("lc_chars",chars);b.textContent="Memory updated. Open Edit to review it."}catch(e){b.textContent="Memory update failed."}busy=false};
+$("d2").onclose=()=>{if($("d2").returnValue=="ok"){model={repo:$("mr").value,file:$("mf").value};S("lc_model",model);ready=false;localStorage.removeItem("lc_ok");location.reload()}};
+$("ex").onclick=()=>{const all={chars,msgs:Object.fromEntries(chars.map(c=>[c.id,J("lc_m_"+c.id,[])]))};const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(all)],{type:"application/json"}));a.download="localchat-backup.json";a.click()};
+$("im").onclick=()=>$("fi").click();
+$("fi").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());chars=d.chars;for(const k in d.msgs)S("lc_m_"+k,d.msgs[k]);cur=chars[0].id;$("d2").close();render()}catch{alert("Not a valid backup file.")}};
+render();if(localStorage.getItem("lc_ok"))load();
+</script></body></html>
